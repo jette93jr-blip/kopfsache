@@ -186,7 +186,7 @@ const CATS=[
   {key:'medien',tab:'privat',name:'Lesen & Schauen',sub:'Bücher, Filme, Serien',icon:'book',color:'#B49AD6',tl:'Titel',fields:['titel','typ','notiz','link'],types:['Buch','Film','Serie'],check:'Durch',ph:'Titel …',empty:'Noch nichts auf der Liste.'},
   {key:'reisen',tab:'privat',name:'Reiseziele',sub:'Orte, an die ich oder wir wollen',icon:'plane',color:'#6FB8BD',tl:'Ort',fields:['titel','typ','link','notiz'],types:['Wir','Ich'],check:'Gewesen',ph:'Ort …',empty:'Wohin soll es gehen?'},
   {key:'konzerte',tab:'privat',name:'Konzerte',sub:'Wen ich noch live sehen will',icon:'music',color:'#E2AE6C',tl:'Band / Künstler:in',nl:'Wo, wann, Tickets …',fields:['titel','notiz','link'],check:'Gesehen',ph:'Band oder Künstler:in …',empty:'Noch keine Wunschkonzerte.'},
-  {key:'auto',tab:'arbeit',name:'Auto-Notizen',sub:'Sprachnotizen für den Arbeitstag',icon:'mic',color:'#E08A78',tl:'Notiz',fields:['titel','typ','notiz'],types:['Laufende Sendung','Anderer Sender','Sonstiges'],check:'Erledigt',group:'tag',ph:'Oder hier tippen …',empty:'Nichts offen. Tipp auf das Mikro, wenn dir unterwegs etwas einfällt.'},
+  {key:'auto',tab:'arbeit',name:'Auto-Notizen',sub:'Sprachnotizen für den Arbeitstag',icon:'mic',color:'#E08A78',tl:'Überschrift',nl:'Notiz',fields:['titel','notiz','typ'],types:['Laufende Sendung','Anderer Sender','Sonstiges'],check:'Erledigt',group:'tag',ph:'Oder hier tippen …',empty:'Nichts offen. Tipp auf das Mikro, wenn dir unterwegs etwas einfällt.'},
   {key:'ideen',tab:'arbeit',name:'Ideenpool',sub:'Spiele, Benchmarks, Einfälle',icon:'bulb',color:'#D4B54A',tl:'Idee',fields:['titel','typ','notiz','link'],types:['Spiel','Benchmark','Aktion','Sonstiges'],check:'Umgesetzt',ph:'Neue Idee …',empty:'Der Pool ist noch leer.'},
   {key:'inspiration',tab:'arbeit',name:'Social-Fundstücke',sub:'Insta & TikTok, sortiert nach Zweck',icon:'phone',color:'#8FA6E0',tl:'Worum geht\'s?',fields:['link','titel','typ','notiz'],types:['On Air','Social Media','Programmaktion'],multi:true,check:'Verwendet',ph:'Link einfügen oder Titel …',empty:'Teile Reels und TikToks direkt in die App, dann landen sie hier.'}
 ];
@@ -450,12 +450,40 @@ function toast(msg,btn,fn){
   t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),btn?5000:2600);
 }
 
+
+/* ---------- Text aufräumen: Satzzeichen, Großschreibung, Überschrift ---------- */
+const Q_START=/^(wie|was|warum|wieso|weshalb|wer|wem|wen|wessen|wo|wohin|woher|wann|welche[rsmn]?|kann|kannst|können|könnt|könnte|machst|machen|macht|soll|sollen|sollte|sollten|ist|sind|war|hast|habt|haben|gibt es|brauchen|brauchst|willst|wollen|müssen|muss|darf|dürfen)\b/i;
+const Q_END=/\b(oder wie|oder nicht|oder|ne|gell)$/i;
+function isQuestion(s){s=s.trim();return Q_START.test(s)||Q_END.test(s)}
+function tidyOne(s){
+  s=String(s||'').trim();if(!s)return'';
+  s=s.replace(/\s*\b(neue Zeile|neuer Absatz|Absatz)\b\s*/gi,'\n')
+     .replace(/\s*\bKomma\b/gi,',').replace(/\s*\bFragezeichen\b/gi,'?')
+     .replace(/\s*\bAusrufezeichen\b/gi,'!').replace(/\s*\bDoppelpunkt\b/gi,':')
+     .replace(/\s*\bPunkt\b/gi,'.').replace(/\s+([,.!?:])/g,'$1').replace(/([,.!?:])(?=[^\s\n\d])/g,'$1 ');
+  // Sätze ohne Satzzeichen davor: Frage oder Punkt ergänzen
+  s=s.split('\n').map(line=>{line=line.trim();if(!line)return'';
+    if(!/[.!?:]$/.test(line)){const last=line.split(/[.!?]\s+/).pop();line+=isQuestion(last)?'?':'.'}
+    return line}).join('\n');
+  return s;
+}
+function capitalize(s){return s.replace(/(^|[.!?]\s+|\n)([a-zäöüß])/g,(m,a,b)=>a+b.toUpperCase())}
+function tidy(list){return capitalize(list.map(tidyOne).filter(Boolean).join(' ').replace(/ \n/g,'\n').replace(/\n /g,'\n'))}
+function splitNote(text){
+  text=String(text||'').trim();if(!text)return{titel:'',notiz:''};
+  const first=(text.match(/^[^.!?\n]+[.!?]?/)||[text])[0].trim();
+  const words=first.replace(/[.!?:,]+$/,'').split(/\s+/);
+  const titel=words.length<=7?words.join(' '):words.slice(0,6).join(' ')+' …';
+  const rest=text===first&&words.length<=7?'':text;
+  return{titel,notiz:rest};
+}
+
 /* ---------- Sprachaufnahme ---------- */
 const REC_TYPES=[['Laufende Sendung','Sendung'],['Anderer Sender','Anderer Sender'],['Sonstiges','Sonstiges']];
-let sr=null,recOn=false,finishing=false,finalTxt='',interimTxt='',recTyp='',typed=false;
+let sr=null,recOn=false,finishing=false,segs=[],interimTxt='',recTyp='',typed=false;
 const SRClass=window.SpeechRecognition||window.webkitSpeechRecognition;
 function openRec(){
-  finalTxt='';interimTxt='';recTyp='';finishing=false;typed=false;
+  segs=[];interimTxt='';recTyp='';finishing=false;typed=false;
   $('#rec').classList.add('show');renderRecTypes();
   if(!SRClass){typed=true;$('#recStatus').textContent='Spracherkennung geht hier nicht, tippe deine Notiz.';$('#recLive').innerHTML='<textarea id="recText" placeholder="Was ist dir eingefallen?"></textarea>';setTimeout(()=>$('#recText').focus(),50);return}
   updLive();recOn=true;startSR();
@@ -463,12 +491,12 @@ function openRec(){
 }
 function startSR(){
   sr=new SRClass();sr.lang='de-DE';sr.continuous=false;sr.interimResults=true;sr.maxAlternatives=1;
-  sr.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal){const t=r[0].transcript.trim();if(t)finalTxt+=(finalTxt?' ':'')+t}else interim+=r[0].transcript}interimTxt=interim;updLive()};
+  sr.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal){const t=r[0].transcript.trim();if(t)segs.push(t)}else interim+=r[0].transcript}interimTxt=interim;updLive()};
   sr.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){recOn=false;$('#recStatus').textContent='Kein Mikrofon-Zugriff. Bitte in Chrome erlauben.'}};
   sr.onend=()=>{if(finishing){finishRecDone();return}if(recOn){try{sr.start()}catch(err){}}};
   try{sr.start();$('#recStatus').textContent='Ich höre zu …'}catch(err){$('#recStatus').innerHTML='<button data-act="recstart">Aufnahme starten</button>'}
 }
-function updLive(){if(typed)return;$('#recLive').innerHTML=finalTxt||interimTxt?`${esc(finalTxt)} <span class="interim">${esc(interimTxt)}</span>`:'<span class="ph">Sprich einfach los …</span>'}
+function updLive(){if(typed)return;const f=tidy(segs);$('#recLive').innerHTML=f||interimTxt?`${esc(f)} <span class="interim">${esc(interimTxt)}</span>`:'<span class="ph">Sprich einfach los …</span>'}
 function renderRecTypes(){$('#recTypes').innerHTML=REC_TYPES.map(([v,l])=>`<button class="${recTyp===v?'on':''}" data-act="rtyp" data-v="${v}">${l}</button>`).join('')}
 function finishRec(save){
   if(!save){recOn=false;finishing=false;try{sr&&sr.abort()}catch(e){}closeRec();return}
@@ -477,10 +505,10 @@ function finishRec(save){
 }
 function finishRecDone(){
   if(!finishing)return;finishing=false;
-  const text=typed?($('#recText')?.value||'').trim():(finalTxt+' '+interimTxt).trim();
+  const text=tidy(typed?[($('#recText')?.value||'')]:[...segs,interimTxt]);
   closeRec();
   if(!text){toast('Nichts verstanden, daher nichts gespeichert');return}
-  upsert(blank('auto',{titel:text,typ:recTyp}));
+  upsert(blank('auto',{...splitNote(text),typ:recTyp}));
   if(navigator.vibrate)navigator.vibrate([20,60,20]);
   toast('In Auto-Notizen gespeichert');
 }
